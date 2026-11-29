@@ -1,0 +1,37 @@
+{
+  "name": "overlay-layer-voucher-same-ticket",
+  "fixture": "23-overlay-layer-voucher",
+  "lock": "layer-voucher",
+  "nn": "23",
+  "arm": "同票层凭证臂",
+  "错码": "叠写凭证空",
+  "scene": "first-write-then-rewrite-same-path",
+  "policy": "cow",
+  "readonly": true,
+  "target": "/mnt/vx-same",
+  "write_try_id": "wt-vx-0001",
+  "second_write_try_id": "wt-vx-0002",
+  "layer_id": "ovl-vx-0001",
+  "voucher_id": "ovv-vx-0001",
+  "expect": {
+    "first_status": 200,
+    "second_status": 200,
+    "layer_set": ["ovl-vx-0001"],
+    "voucher_present": true,
+    "unique_light": "绿",
+    "check_bit": true,
+    "valid": true
+  },
+  "probe_fields": ["挂载号", "层号", "路径摘要", "凭证有无", "唯一层灯", "核对位"],
+  "interleave": {
+    "desc": "正文与凭证补登抢锁失败闭；双写抢窗禁两层同绿",
+    "hold_lock": "write-try",
+    "concurrent": "proof-register",
+    "expect_status": 409,
+    "expect": "失败闭，不落半截"
+  },
+  "account_table": {
+    "columns": ["挂载号", "层号", "路径摘要", "凭证态", "唯一层灯", "核对位"],
+    "layer_cell": "ovl-vx-0001"
+  }
+}

@@ -29,6 +29,7 @@ export default function App() {
           <h1 className="侧名">载<span>界</span></h1>
           <p className="侧骨">
             只读挂上发起写：硬拒则稳定失败且无层号；复制则写成功并留下 ovl- 层号，卸载时与挂载同票删。
+            同路径再写须核到层凭证；抠凭证后再写整拒，错码 叠写凭证空。
           </p>
         </div>
         <nav className="侧导">

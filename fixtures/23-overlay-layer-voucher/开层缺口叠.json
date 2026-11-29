@@ -1,0 +1,37 @@
+{
+  "name": "overlay-layer-voucher-gap",
+  "fixture": "23-overlay-layer-voucher",
+  "lock": "layer-voucher",
+  "nn": "23",
+  "arm": "同票层凭证臂",
+  "错码": "叠写凭证空",
+  "scene": "delete-proof-then-rewrite",
+  "steps": [
+    "seed_base_success",
+    "delete_proof_row",
+    "retry_write_path",
+    "assert_observable_split"
+  ],
+  "policy": "cow",
+  "readonly": true,
+  "target": "/mnt/vx-gap",
+  "write_try_id": "wt-gap-0001",
+  "gap_write_try_id": "wt-gap-0002",
+  "layer_id": "ovl-gap-0001",
+  "voucher_id": "ovv-gap-0001",
+  "expect": {
+    "first_status": 200,
+    "gap_status": 409,
+    "gap_error": "叠写凭证空",
+    "layer_set_after": ["ovl-gap-0001"],
+    "voucher_present": false,
+    "unique_light": "灭",
+    "check_bit": false,
+    "valid": false
+  },
+  "probe_fields": ["挂载号", "层号", "路径摘要", "凭证有无", "唯一层灯", "核对位"],
+  "account_table": {
+    "columns": ["挂载号", "层号", "路径摘要", "凭证态", "唯一层灯", "核对位"],
+    "layer_cell": "ovl-gap-0001"
+  }
+}

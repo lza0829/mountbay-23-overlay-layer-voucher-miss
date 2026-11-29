@@ -1,5 +1,6 @@
 from app.db import 连接
 from app.modules import tip_05_ro_overlay_write as 叠写
+from app.modules import 叠写层凭证 as 层凭证
 
 STUBS = [
     "绑定递归",
@@ -72,6 +73,7 @@ def 初始化库() -> None:
     with 连接() as c:
         c.executescript(建表)
         c.executescript(叠写.建表)
+        层凭证.初始化(c)
         for n in STUBS:
             c.execute("INSERT OR IGNORE INTO 空桩(名) VALUES (?)", (n,))
         c.execute("UPDATE 空桩 SET 状态='已实现' WHERE 名='只读叠写'")

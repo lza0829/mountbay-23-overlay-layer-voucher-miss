@@ -16,6 +16,10 @@
 * ``叠写检`` 探针回传 ``readonly`` / ``try_ok`` / ``layer_id`` / ``valid``；
 * ``载界验`` 对挂载账、写尝试账、叠写层账做同票核对。
 
+23 刀口接入：首次复制写成功同票落层凭证（挂载号、层号、路径摘要、凭证时刻）；
+同路径再写须先核到层凭证，抠凭证后再写整拒（错码「叠写凭证空」，
+同票层凭证臂），层号集合不得变大；卸载清层同票带走凭证层号。
+
 注意：传播列与传播语义不在本刀口内改动。
 """
 
@@ -29,6 +33,7 @@ from datetime import datetime, timezone
 from typing import Any, Iterator
 
 from app.db import 连接
+from app.modules import 叠写层凭证 as 层凭证
 
 策略_硬拒 = "deny"
 策略_复制 = "cow"
@@ -211,6 +216,19 @@ def 取在用层(c: sqlite3.Connection, mount_id: str) -> sqlite3.Row | None:
     ).fetchone()
 
 
+def 取在用层集(c: sqlite3.Connection, mount_id: str) -> list[sqlite3.Row]:
+    """写闸用：取全部在用层。正常态至多一张；多张即判废态，禁双写。"""
+
+    return c.execute(
+        """
+        SELECT * FROM 叠写层账
+        WHERE 挂载号=? AND 状态=?
+        ORDER BY 建时 DESC, rowid DESC
+        """,
+        (mount_id, 层在用),
+    ).fetchall()
+
+
 def 取最近尝试(c: sqlite3.Connection, mount_id: str) -> sqlite3.Row | None:
     return c.execute(
         """
@@ -359,9 +377,12 @@ def _发起写_持闸(mount_id: str, content: str, note: str) -> tuple[int, dict
                 c.commit()
                 return 403, 尝试体(r, 含层=False)
 
-            
-            layer = 取在用层(c, mount_id)
-            if layer is None:
+
+            层集 = 取在用层集(c, mount_id)
+            摘要 = 层凭证.路径折叠(m["目标路径"])
+            if not 层集:
+
+                层凭证.撤半截凭证(c, mount_id)
                 layer_id = 新层号()
                 c.execute(
                     """
@@ -370,8 +391,73 @@ def _发起写_持闸(mount_id: str, content: str, note: str) -> tuple[int, dict
                     """,
                     (layer_id, mount_id, content, 层在用, 此刻()),
                 )
-            else:
-                layer_id = layer["层号"]
+                r = 入账(
+                    c,
+                    mount_id=mount_id,
+                    readonly=True,
+                    policy=policy,
+                    result=结果_成功,
+                    layer_id=layer_id,
+                    content=content,
+                    note=note or "写时复制：写成功，读走上层",
+                    readonly_version=version,
+                )
+                c.execute(
+                    "UPDATE 叠写层账 SET 内容=?, write_try_id=? WHERE 层号=?",
+                    (content, r["write_try_id"], layer_id),
+                )
+
+                层凭证.落凭证(
+                    c,
+                    挂载号=mount_id,
+                    层号=layer_id,
+                    路径摘要=摘要,
+                    首写尝试=r["write_try_id"],
+                )
+                c.commit()
+                return 200, 尝试体(r, 含层=True)
+
+            if len(层集) > 1:
+
+                r = 入账(
+                    c,
+                    mount_id=mount_id,
+                    readonly=True,
+                    policy=policy,
+                    result=结果_拒绝,
+                    layer_id="",
+                    content=content,
+                    note="叠写凭证空：在用层不唯一，判废，禁双写",
+                    readonly_version=version,
+                )
+                c.commit()
+                body = 尝试体(r, 含层=False)
+                body["错码"] = 层凭证.错码_凭证空
+                body["detail"] = "叠写凭证空：在用层不唯一，判废，禁双写"
+                body["valid"] = False
+                return 409, body
+
+            layer_id = 层集[0]["层号"]
+
+            票 = 层凭证.取在用凭证(c, mount_id, 摘要)
+            if 票 is None or 票["层号"] != layer_id:
+                r = 入账(
+                    c,
+                    mount_id=mount_id,
+                    readonly=True,
+                    policy=policy,
+                    result=结果_拒绝,
+                    layer_id="",
+                    content=content,
+                    note="叠写凭证空：同路径再写未核到层凭证，整拒（同票层凭证臂）",
+                    readonly_version=version,
+                )
+                c.commit()
+                body = 尝试体(r, 含层=False)
+                body["错码"] = 层凭证.错码_凭证空
+                body["detail"] = "叠写凭证空：同路径再写未核到层凭证，整拒"
+                body["valid"] = False
+                return 409, body
 
             r = 入账(
                 c,
@@ -388,6 +474,8 @@ def _发起写_持闸(mount_id: str, content: str, note: str) -> tuple[int, dict
                 "UPDATE 叠写层账 SET 内容=?, write_try_id=? WHERE 层号=?",
                 (content, r["write_try_id"], layer_id),
             )
+
+            层凭证.消化凭证(c, 票["凭证号"], r["write_try_id"])
             c.commit()
             return 200, 尝试体(r, 含层=True)
 
@@ -475,15 +563,17 @@ def 叠写检(mount_id: str) -> tuple[int, dict]:
         latest = 取最近尝试(c, mount_id)
         attempts = 挂载尝试(c, mount_id)
         issues = _本挂载问题(c, m, layer, attempts)
+        issues += 层凭证.本挂载问题(c, mount_id)
+        凭证行 = 层凭证.核证行(c, mount_id)
 
         layer_id = layer["层号"] if layer is not None else ""
         body = {
-            
+
             "readonly": bool(m["只读"]),
             "try_ok": (latest["结果"] == 结果_成功) if latest is not None else False,
             "layer_id": layer_id,
             "valid": not issues,
-            
+
             "只读": bool(m["只读"]),
             "层号": layer_id,
             "挂载号": mount_id,
@@ -493,6 +583,13 @@ def 叠写检(mount_id: str) -> tuple[int, dict]:
             "尝试号": latest["write_try_id"] if latest is not None else "",
             "写尝试数": len(attempts),
             "结果": latest["结果"] if latest is not None else "",
+
+            "路径摘要": 凭证行["路径摘要"],
+            "凭证号": 凭证行["凭证号"],
+            "凭证有无": 凭证行["凭证有无"],
+            "凭证态": 凭证行["凭证态"],
+            "唯一层灯": 凭证行["唯一层灯"],
+            "核对位": 凭证行["核对位"],
             "issues": issues,
         }
         return 200, body
@@ -631,7 +728,7 @@ def _卸载_持闸(mount_id: str) -> tuple[int, dict]:
                     "valid": False,
                 }
 
-            删除层号 = 卸载清层(c, mount_id)
+            删除层号, 撤回凭证 = 卸载清层(c, mount_id)
             c.execute(
                 "UPDATE 挂载账 SET 状态='已卸', 卸载时=? WHERE 挂载号=?",
                 (此刻(), mount_id),
@@ -645,12 +742,17 @@ def _卸载_持闸(mount_id: str) -> tuple[int, dict]:
             d["layer_id"] = ""
             d["层号"] = ""
             d["删除层号"] = 删除层号
+            d["撤回凭证"] = [x["凭证号"] for x in 撤回凭证]
+            d["凭证层号"] = [x["层号"] for x in 撤回凭证]
             d["valid"] = True
             return 200, d
 
 
-def 卸载清层(c: sqlite3.Connection, mount_id: str) -> list[str]:
-    """把该挂载在用的 ovl- 层置为已删；调用方保证与卸载同事务。"""
+def 卸载清层(c: sqlite3.Connection, mount_id: str) -> tuple[list[str], list[dict]]:
+    """把该挂载在用的 ovl- 层置为已删，同票把层凭证置已撤。
+
+    返回 (删除层号, 撤回凭证)；卸挂清层带走凭证层号，两单同事务。
+    """
 
     rows = c.execute(
         "SELECT 层号 FROM 叠写层账 WHERE 挂载号=? AND 状态=?",
@@ -661,7 +763,8 @@ def 卸载清层(c: sqlite3.Connection, mount_id: str) -> list[str]:
         "UPDATE 叠写层账 SET 状态=?, 删时=? WHERE 挂载号=? AND 状态=?",
         (层已删, 此刻(), mount_id, 层在用),
     )
-    return ids
+    撤回 = 层凭证.卸载撤凭证(c, mount_id)
+    return ids, 撤回
 
 
 
@@ -740,6 +843,8 @@ def 载界审计(c: sqlite3.Connection) -> tuple[list[str], dict]:
         ):
             issues.append(f"层号 {l['层号']} 无成功写尝试账")
 
+    issues += 层凭证.审计(c)
+
     stats = {
         "名空间数": len(ns),
         "已挂数": len([m for m in mounts if m["状态"] == "已挂"]),
@@ -748,6 +853,9 @@ def 载界审计(c: sqlite3.Connection) -> tuple[list[str], dict]:
         "写尝试数": len(attempts),
         "叠写层数": len(active_layers),
         "叠写层号": [l["层号"] for l in active_layers],
+        "叠写凭证数": c.execute(
+            "SELECT COUNT(*) n FROM 叠写层凭证表 WHERE 状态='在用'"
+        ).fetchone()["n"],
         "硬拒挂载数": len(
             [
                 m
