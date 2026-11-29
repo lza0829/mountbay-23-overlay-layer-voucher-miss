@@ -1,0 +1,35 @@
+{
+  "name": "ro-overlay-deny",
+  "fixture": "05-ro-overlay-write",
+  "lock": "ro-overlay-try",
+  "policy": "deny",
+  "readonly": true,
+  "write_try_id": "wt-deny-0001",
+  "attempt": {
+    "write_try_id": "wt-deny-0001",
+    "readonly": true,
+    "try_ok": false,
+    "层号": "",
+    "结果": "拒绝",
+    "说明": "硬拒只读：写稳定失败，不产生叠写层号"
+  },
+  "expect": {
+    "write_status": 403,
+    "try_ok": false,
+    "layer_id": "",
+    "叠写层数": 0,
+    "valid": true
+  },
+  "probe_fields": ["readonly", "try_ok", "layer_id", "valid"],
+  "interleave": {
+    "desc": "写尝试与改只读并发须失败闭",
+    "hold_lock": "write-try",
+    "concurrent": "readonly-toggle",
+    "expect_status": 409,
+    "expect": "失败闭，不落半成功"
+  },
+  "account_table": {
+    "columns": ["只读", "策略", "结果", "层号", "write_try_id"],
+    "layer_cell": ""
+  }
+}

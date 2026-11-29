@@ -1,0 +1,37 @@
+{
+  "name": "ro-overlay-cow",
+  "fixture": "05-ro-overlay-write",
+  "lock": "ro-overlay-try",
+  "policy": "cow",
+  "readonly": true,
+  "write_try_id": "wt-cow-0001",
+  "layer_id": "ovl-cow-0001",
+  "attempt": {
+    "write_try_id": "wt-cow-0001",
+    "readonly": true,
+    "try_ok": true,
+    "层号": "ovl-cow-0001",
+    "结果": "成功",
+    "说明": "写时复制：写成功，读走上层"
+  },
+  "second_write_try_id": "wt-cow-0002",
+  "expect": {
+    "write_status": 200,
+    "try_ok": true,
+    "layer_id": "ovl-cow-0001",
+    "叠写层数": 1,
+    "valid": true
+  },
+  "probe_fields": ["readonly", "try_ok", "layer_id", "valid"],
+  "interleave": {
+    "desc": "写尝试与改只读并发须失败闭",
+    "hold_lock": "write-try",
+    "concurrent": "readonly-toggle",
+    "expect_status": 409,
+    "expect": "失败闭，不落半成功"
+  },
+  "account_table": {
+    "columns": ["只读", "策略", "结果", "层号", "write_try_id"],
+    "layer_cell": "ovl-cow-0001"
+  }
+}
